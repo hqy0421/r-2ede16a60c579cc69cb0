@@ -3,6 +3,9 @@
 - "--log-level={{.Values.versionChecker.logLevel}}"
 - "--metrics-serving-address={{.Values.versionChecker.metricsServingAddress}}"
 - "--test-all-containers={{.Values.versionChecker.testAllContainers}}"
+- "--max-concurrent-requests-per-host={{.Values.versionChecker.maxConcurrentRequestsPerHost}}"
+- "--max-rate-limit-wait-per-host={{.Values.versionChecker.maxRateLimitWaitPerHost}}"
+- "--max-rate-limit-backoff-per-host={{.Values.versionChecker.maxRateLimitBackoffPerHost}}"
 {{- end -}}
 
 {{- define "version-checker.pod.envs.selfhosted" -}}

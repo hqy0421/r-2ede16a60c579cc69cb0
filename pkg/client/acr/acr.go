@@ -35,6 +35,10 @@ type Options struct {
 	Password     string
 	RefreshToken string
 	JWKSURI      string
+
+	// Transporter is used for the requests the client makes, allowing per-host
+	// rate limiting to apply to ACR lookups as well.
+	Transporter http.RoundTripper
 }
 
 func New(opts Options) (*Client, error) {

@@ -18,6 +18,18 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// newAutorestClient returns an autorest client whose requests are sent through
+// the configured transport (when set), so per-host rate limiting applies to
+// ACR authentication and manifest lookups alike.
+func (c *Client) newAutorestClient() *autorest.Client {
+	client := autorest.NewClientWithUserAgent(userAgent)
+	if c.Transporter != nil {
+		base := &http.Client{Transport: c.Transporter}
+		client.Sender = autorest.SenderFunc(base.Do)
+	}
+	return &client
+}
+
 func (c *Client) getACRClient(ctx context.Context, host string) (*acrClient, error) {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()
@@ -50,7 +62,7 @@ func (c *Client) getACRClient(ctx context.Context, host string) (*acrClient, err
 }
 
 func (c *Client) getAccessTokenRequesterForBasicAuth(ctx context.Context, host string) (*autorest.Client, *http.Request, error) {
-	client := autorest.NewClientWithUserAgent(userAgent)
+	client := c.newAutorestClient()
 	client.Authorizer = autorest.NewBasicAuthorizer(c.Username, c.Password)
 	urlParameters := map[string]interface{}{
 		"url": "https://" + host,
@@ -69,11 +81,11 @@ func (c *Client) getAccessTokenRequesterForBasicAuth(ctx context.Context, host s
 		return nil, nil, err
 	}
 
-	return &client, req, nil
+	return client, req, nil
 }
 
 func (c *Client) getAccessTokenRequesterForRefreshToken(ctx context.Context, host string) (*autorest.Client, *http.Request, error) {
-	client := autorest.NewClientWithUserAgent(userAgent)
+	client := c.newAutorestClient()
 	urlParameters := map[string]interface{}{
 		"url": "https://" + host,
 	}
@@ -94,7 +106,7 @@ func (c *Client) getAccessTokenRequesterForRefreshToken(ctx context.Context, hos
 	if err != nil {
 		return nil, nil, err
 	}
-	return &client, req, nil
+	return client, req, nil
 }
 
 func (c *Client) getAuthorizedClient(client *autorest.Client, req *http.Request, host string) (*acrClient, error) {

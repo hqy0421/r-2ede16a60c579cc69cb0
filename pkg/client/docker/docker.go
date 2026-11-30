@@ -27,7 +27,9 @@ var _ api.ImageClient = (*Client)(nil)
 const (
 	windowDuration = time.Minute
 	APIRateLimit   = 500
-	maxWait        = time.Hour
+	// maxWait bounds how long a retry may wait for a docker hub token. It is
+	// kept small so a saturated quota cannot hold a worker for a long time.
+	maxWait = 30 * time.Second
 )
 
 const (
@@ -63,13 +65,16 @@ func New(opts Options, log *logrus.Entry) (*Client, error) {
 	if opts.Transporter != nil {
 		retryclient.HTTPClient.Transport = opts.Transporter
 	}
-	retryclient.Backoff = util.RateLimitedBackoffLimiter(log, limiter, maxWait)
 	retryclient.HTTPClient.Timeout = 10 * time.Second
 	retryclient.RetryMax = 10
 	retryclient.RetryWaitMax = 10 * time.Minute
 	retryclient.RetryWaitMin = 1 * time.Second
-	// This custom backoff will fail requests that have a max wait of the RetryWaitMax
-	retryclient.Backoff = util.HTTPBackOff
+	// This backoff combines the docker hub API rate limit with the default
+	// exponential backoff (honouring Retry-After), capped at RetryWaitMax.
+	retryclient.Backoff = util.RateLimitedBackoffLimiter(log, limiter, maxWait)
+	// Do not retry requests that the per-host limiter rejected while the host
+	// is in an effective backoff period.
+	retryclient.CheckRetry = util.CheckRetry
 	retryclient.Logger = &leveledlogger.Logger{Entry: log.WithField("client", "docker")}
 	client := retryclient.StandardClient()
 
@@ -177,7 +182,7 @@ func (c *Client) doRequest(ctx context.Context, url string) (*TagResponse, error
 
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get %q image: %s", c.Name(), err)
+		return nil, fmt.Errorf("failed to get %q image: %w", c.Name(), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

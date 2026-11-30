@@ -98,7 +98,7 @@ func (v *Version) Fetch(ctx context.Context, imageURL string, _ *api.Options) (i
 	// fetch tags from image URL
 	tags, err := v.client.Tags(ctx, imageURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get tags from remote registry for %q: %s",
+		return nil, fmt.Errorf("failed to get tags from remote registry for %q: %w",
 			imageURL, err)
 	}
 

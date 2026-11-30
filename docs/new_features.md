@@ -1,5 +1,55 @@
-# Kubernetes Version Monitoring
+# Registry Rate Limiting
 
+version-checker queries several container registries. Registries enforce their
+own quotas and may briefly reject requests with a `429 Too Many Requests` (or
+`503 Service Unavailable`) response. The following behaviour keeps lookups
+within each registry's real quota without letting one slow registry stall the
+rest of the checks.
+
+### Per-host isolation
+
+Every registry host has its own independent limiter state:
+
+- **Concurrency cap** — at most `--max-concurrent-requests-per-host` requests
+  are in flight against a single host at any time (default `8`). A saturated
+  host cannot starve another host's lookups.
+- **Effective backoff** — when a host rejects a request, the `Retry-After`
+  header (or an exponential backoff, if absent) sets a cooldown for that host
+  only. Lookups are not sent to that host during the cooldown, so the
+  controller does not amplify the pressure. Lookups to every other host
+  continue normally and never inherit the delay.
+- **Bounded waiting** — a lookup waits at most
+  `--max-rate-limit-wait-per-host` (default `5s`) for a host, whether for a
+  cooldown to elapse or for a concurrency slot to free up. If the wait would be
+  longer, the lookup is rejected locally and retried on the normal reconcile
+  schedule, so a rate limited registry cannot hold workers hostage.
+- **Bounded backoff** — `--max-rate-limit-backoff-per-host` (default `10m`)
+  caps the effective cooldown applied to a host.
+- **Resumption** — once the cooldown elapses, traffic resumes automatically in
+  a bounded way, limited by the per-host concurrency cap. A rejected lookup is
+  never retried in a tight loop while the host is still backing off.
+
+### Lookup deduplication
+
+Concurrent lookups for the same image are deduplicated: when many pods are
+reconciled at the same time, only one upstream lookup is issued and the result
+is shared. Once the result is cached (keyed by the image and its options),
+later pods are served from the cache without contacting the registry. Rejected
+lookups and cache hits are therefore never counted as new upstream lookups and
+never add pressure to a registry.
+
+If every caller waiting on a shared lookup is cancelled, the shared lookup is
+cancelled too, releasing the per-host capacity it holds.
+
+### Configuration reference
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--max-concurrent-requests-per-host` | `8` | Maximum simultaneous requests to a single registry host. |
+| `--max-rate-limit-wait-per-host` | `5s` | Maximum time a lookup may wait for a single host before being rejected and retried later. |
+| `--max-rate-limit-backoff-per-host` | `10m` | Maximum effective backoff applied to a host after an upstream rate limit response. |
+
+# Kubernetes Version Monitoring
 version-checker now includes built-in Kubernetes cluster version monitoring capabilities. This feature automatically compares your cluster's current Kubernetes version against the latest available versions from official Kubernetes release channels.
 
 ### How It Works

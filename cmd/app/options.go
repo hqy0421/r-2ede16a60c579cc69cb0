@@ -16,6 +16,7 @@ import (
 	"github.com/jetstack/version-checker/pkg/api"
 	"github.com/jetstack/version-checker/pkg/client"
 	"github.com/jetstack/version-checker/pkg/client/selfhosted"
+	"github.com/jetstack/version-checker/pkg/client/util"
 )
 
 const (
@@ -146,6 +147,21 @@ func (o *Options) addAppFlags(fs *pflag.FlagSet) {
 	fs.DurationVarP(&o.CacheSyncPeriod,
 		"cache-sync-period", "", 5*time.Hour,
 		"The duration in which all resources should be updated.")
+
+	fs.IntVarP(&o.Client.MaxConcurrentRequestsPerHost,
+		"max-concurrent-requests-per-host", "", util.DefaultMaxConcurrent,
+		"The maximum number of simultaneous requests made to a single registry "+
+			"host. Other hosts are unaffected when one host is rate limited.")
+
+	fs.DurationVarP(&o.Client.HostMaxWait,
+		"max-rate-limit-wait-per-host", "", util.DefaultMaxWait,
+		"The maximum time to wait for capacity on a single registry host before "+
+			"rejecting the lookup and retrying later.")
+
+	fs.DurationVarP(&o.Client.HostMaxBackoff,
+		"max-rate-limit-backoff-per-host", "", util.DefaultMaxBackoff,
+		"The maximum effective backoff applied to a registry host after an "+
+			"upstream rate limit response.")
 
 	fs.DurationVarP(&o.KubeInterval,
 		"kube-interval", "", o.CacheSyncPeriod,

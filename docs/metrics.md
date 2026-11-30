@@ -10,6 +10,7 @@ By default, version-checker exposes the following Prometheus metrics on `0.0.0.0
 - `version_checker_image_failures_total`: Total of errors encountered during image version checks.
   - Labels: `namespace`, `pod`, `container`, `image`
   - This counter is incremented when version-checker cannot determine the upstream image version, including cases where a registry lookup fails or the image/tag is no longer available upstream.
+  - A lookup that is skipped because a registry host is in an active rate limit backoff is **not** counted as a successful lookup: it is retried on the next reconcile instead. Cache hits are likewise not counted as new upstream lookups.
 - `version_checker_image_timestamp`: Creation timestamp (Unix seconds) of the currently running image.
   - Labels: `namespace`, `pod`, `container`, `container_type`, `image`
   - Only emitted when version-checker can resolve the running image upstream (by digest or tag) **and** the registry reports a valid creation time. Images whose registry does not expose a timestamp are omitted rather than reported as `0`.

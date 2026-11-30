@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/jetstack/version-checker/pkg/api"
+	"github.com/jetstack/version-checker/pkg/client/util"
 	"github.com/jetstack/version-checker/pkg/controller/options"
 	versionerrors "github.com/jetstack/version-checker/pkg/version/errors"
 )
@@ -92,6 +94,17 @@ func (c *PodReconciler) checkContainer(ctx context.Context, log *logrus.Entry,
 
 	result, err := c.VersionChecker.Container(ctx, log, pod, container, opts)
 	if err != nil {
+		// A lookup rejected by the per-host limiter never reached the registry:
+		// the host is still in its effective backoff period. That is a deferred
+		// lookup, not a failure, and it must not be counted as a successful
+		// new-version lookup either. The pod is simply re-checked later.
+		if errors.Is(err, util.ErrRateLimited) {
+			log.WithField("module", "controller").Debugf(
+				"skipping lookup for %q, registry host is rate limited: %s",
+				container.Image, err)
+			return nil
+		}
+
 		// Report the error using ErrorsReporting
 		c.Metrics.ReportError(pod.Namespace, pod.Name, container.Name, container.Image)
 		return err

@@ -36,6 +36,7 @@ var _ api.ImageClient = (*Client)(nil)
 func New(opts Options, log *logrus.Entry) *Client {
 	client := retryablehttp.NewClient()
 	client.RetryMax = 10
+	client.CheckRetry = util.CheckRetry
 	client.Logger = log.WithField("client", "quay")
 	if opts.Transporter != nil {
 		client.HTTPClient.Transport = opts.Transporter
@@ -143,7 +144,7 @@ func (c *Client) makeRequest(ctx context.Context, url string, obj interface{}) e
 
 	resp, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to make quay call %q: %s", url, err)
+		return fmt.Errorf("failed to make quay call %q: %w", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

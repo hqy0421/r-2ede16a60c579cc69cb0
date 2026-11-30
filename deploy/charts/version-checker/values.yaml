@@ -48,6 +48,16 @@ versionChecker:
   metricsServingAddress: 0.0.0.0:8080
   # -- Enable/Disable the requirement for an enable.version-checker.io annotation on pods.
   testAllContainers: true
+  # -- Maximum number of simultaneous requests to a single registry host. Other
+  # hosts are unaffected when one registry is rate limited.
+  maxConcurrentRequestsPerHost: 8
+  # -- Maximum time a lookup may wait for a single registry host (for a backoff
+  # to elapse or for a concurrency slot) before being rejected and retried on
+  # the next reconcile.
+  maxRateLimitWaitPerHost: 5s
+  # -- Maximum effective backoff applied to a registry host after it rate
+  # limits requests.
+  maxRateLimitBackoffPerHost: 10m
 
 # Azure Container Registry Credentials Configuration
 acr:

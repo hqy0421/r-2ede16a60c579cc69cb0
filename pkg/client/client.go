@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
-	"github.com/sirupsen/logrus"
-
+	"github.com/hashicorp/go-cleanhttp"
 	"github.com/jetstack/version-checker/pkg/api"
 	"github.com/jetstack/version-checker/pkg/client/acr"
 	"github.com/jetstack/version-checker/pkg/client/docker"
@@ -18,6 +18,8 @@ import (
 	"github.com/jetstack/version-checker/pkg/client/oci"
 	"github.com/jetstack/version-checker/pkg/client/quay"
 	"github.com/jetstack/version-checker/pkg/client/selfhosted"
+	"github.com/jetstack/version-checker/pkg/client/util"
+	"github.com/sirupsen/logrus"
 )
 
 // Used for testing/mocking purposes
@@ -46,16 +48,66 @@ type Options struct {
 	Selfhosted map[string]*selfhosted.Options
 
 	Transport http.RoundTripper
+
+	// HostLimiter bounds the requests sent to any single registry host and
+	// honours upstream rate limit backoffs independently for every host.
+	// A nil value uses defaults derived from the registry quotas.
+	HostLimiter *util.HostLimiter
+
+	// MaxConcurrentRequestsPerHost bounds simultaneous requests to a single
+	// registry host when HostLimiter is nil.
+	MaxConcurrentRequestsPerHost int
+	// HostMaxWait bounds how long a lookup waits for per-host capacity when
+	// HostLimiter is nil.
+	HostMaxWait time.Duration
+	// HostMaxBackoff caps the effective backoff applied to a host after an
+	// upstream rate limit response when HostLimiter is nil.
+	HostMaxBackoff time.Duration
 }
 
 func New(ctx context.Context, log *logrus.Entry, opts Options) (*Client, error) {
 	log = log.WithField("component", "client")
-	// Setup Transporters for all remaining clients (if one is set)
-	if opts.Transport != nil {
-		opts.Quay.Transporter = opts.Transport
-		opts.ECR.Transporter = opts.Transport
-		opts.GHCR.Transporter = opts.Transport
-		opts.GCR.Transporter = opts.Transport
+
+	// A single limiter is shared by every client so that per-host state
+	// (quotas, concurrency and backoff) is consistent across all of them. A
+	// rate limited registry is isolated from every other registry.
+	hostLimiter := opts.HostLimiter
+	if hostLimiter == nil {
+		hostOpts := util.DefaultHostLimiterOptions(log)
+		if opts.MaxConcurrentRequestsPerHost > 0 {
+			hostOpts.MaxConcurrent = opts.MaxConcurrentRequestsPerHost
+		}
+		if opts.HostMaxWait > 0 {
+			hostOpts.MaxWait = opts.HostMaxWait
+		}
+		if opts.HostMaxBackoff > 0 {
+			hostOpts.MaxBackoff = opts.HostMaxBackoff
+		}
+		hostLimiter = util.NewHostLimiter(hostOpts)
+	}
+
+	// Wrap the base transport once. Every configured client receives the same
+	// transport, so requests are limited before they leave the process
+	// regardless of which client issued them.
+	baseTransport := opts.Transport
+	if baseTransport == nil {
+		baseTransport = cleanhttp.DefaultTransport()
+	}
+	limitedTransport := util.NewHostRoundTripper(baseTransport, hostLimiter)
+
+	// Setup the transport for clients which support a configurable
+	// RoundTripper. Every one receives the same per-host limited transport.
+	opts.ACR.Transporter = limitedTransport
+	opts.Quay.Transporter = limitedTransport
+	opts.ECR.Transporter = limitedTransport
+	opts.GHCR.Transporter = limitedTransport
+	opts.GCR.Transporter = limitedTransport
+	opts.OCI.Transporter = limitedTransport
+	opts.Docker.Transporter = limitedTransport
+	for _, sOpts := range opts.Selfhosted {
+		if sOpts != nil {
+			sOpts.Transporter = limitedTransport
+		}
 	}
 
 	acrClient, err := acr.New(opts.ACR)
@@ -83,11 +135,11 @@ func New(ctx context.Context, log *logrus.Entry, opts Options) (*Client, error) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OCI client: %w", err)
 	}
-	anonSelfHosted, err := selfhosted.New(ctx, log, &selfhosted.Options{Transporter: opts.Transport})
+	anonSelfHosted, err := selfhosted.New(ctx, log, &selfhosted.Options{Transporter: limitedTransport})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create anonymous Selfhosted client: %w", err)
 	}
-	annonDocker, err := docker.New(docker.Options{Transporter: opts.Transport}, log)
+	annonDocker, err := docker.New(docker.Options{Transporter: limitedTransport}, log)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create anonymous docker client: %w", err)
 	}
